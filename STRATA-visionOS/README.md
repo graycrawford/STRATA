@@ -7,8 +7,7 @@ Poke the cube to begin, and explore. And listen.
 
 ## Building
 
-Requirements: Xcode 16 or newer, visionOS 2.0 SDK, a Vision Pro for hand
-tracking (the simulator runs the app but has no hands).
+Requirements: Xcode 16 or newer, visionOS 2.0 SDK or newer, a Vision Pro for live hand tracking.
 
 1. Import the stems. They are not committed to git (≈175 MB of AIFF); this
    converts the ones the piece uses to Apple Lossless into the app bundle:
@@ -21,6 +20,23 @@ tracking (the simulator runs the app but has no hands).
 If Xcode ever refuses the project file, `project.yml` regenerates an
 equivalent one with [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 `xcodegen generate`.
+
+## Simulator preview
+
+Use the Release configuration for the CPU cloth solver. Run on an Apple
+Vision Pro simulator and press Enter. Two scripted hands poke the cube and
+play the layers, filter and tines. The view moves sideways to show the
+spacing between sheets. These controls only apply to simulator builds.
+
+For an unobstructed preview, add `--enter` to the scheme's launch arguments
+or launch the installed app from Terminal.
+
+```sh
+xcrun simctl launch --terminate-running-process booted com.optia.strata --enter
+```
+
+The simulator cannot verify hand tracking, physical reach or spatial audio
+on a headset. On device, allow hand tracking and touch the white cube.
 
 ## What is where
 

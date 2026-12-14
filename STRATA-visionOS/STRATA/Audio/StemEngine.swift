@@ -50,13 +50,14 @@ final class StemEngine {
     private let echoReturn = AVAudioMixerNode()
 
     private var stems: [StemID: Stem] = [:]
+    private var oneShotGeneration = 0
     private var oneShotPool: [AVAudioPlayerNode] = []
     private var oneShotFiles: [String: AVAudioFile] = [:]
 
-    private var globalLowpassHz = Smoothed(60, timeConstant: 0.08)
-    private var strataLowpassHz = Smoothed(60, timeConstant: 0.08)
+    private var globalLowpassHz = Smoothed(20_000, timeConstant: 0.08)
+    private var strataLowpassHz = Smoothed(10_150, timeConstant: 0.08)
     private var masterReverbWet = Smoothed(0, timeConstant: 0.2)
-    private var backgroundDb = Smoothed(-30, timeConstant: 0.3)
+    private var backgroundDb = Smoothed(-20, timeConstant: 0.3)
 
     private(set) var isRunning = false
 
@@ -73,7 +74,7 @@ final class StemEngine {
         }
 
         masterLowpass.bands[0].filterType = .lowPass
-        masterLowpass.bands[0].frequency = 60
+        masterLowpass.bands[0].frequency = globalLowpassHz.value
         masterLowpass.bands[0].bandwidth = 0.7
         masterLowpass.bands[0].bypass = false
 
@@ -84,7 +85,7 @@ final class StemEngine {
         strataReverb.wetDryMix = 35
 
         strataLowpass.bands[0].filterType = .lowPass
-        strataLowpass.bands[0].frequency = 60
+        strataLowpass.bands[0].frequency = strataLowpassHz.value
         strataLowpass.bands[0].bandwidth = 0.7
         strataLowpass.bands[0].bypass = false
 
@@ -109,7 +110,7 @@ final class StemEngine {
         engine.connect(clothEcho, to: echoReturn, format: busFormat)
         engine.connect(echoReturn, to: master, format: busFormat)
 
-        backgroundBus.outputVolume = AudioMapping.linearGain(decibels: -30)
+        backgroundBus.outputVolume = AudioMapping.linearGain(decibels: backgroundDb.value)
 
         for _ in 0..<6 {
             let p = AVAudioPlayerNode()
@@ -191,6 +192,11 @@ final class StemEngine {
     }
 
     func stopAllStems() {
+        oneShotGeneration &+= 1
+        for player in oneShotPool { player.stop() }
+        globalLowpassHz.snap(to: 20_000)
+        strataLowpassHz.snap(to: 10_150)
+        masterReverbWet.snap(to: 0)
         for stem in stems.values {
             stem.player.stop()
             stem.level.snap(to: -80)
@@ -202,12 +208,20 @@ final class StemEngine {
     /// `terroir part a/b` stems). Returns false when no pool player is free.
     @discardableResult
     func playOneShot(file name: String, gainDb: Float = 0) -> Bool {
-        guard isRunning, let file = oneShotFiles[name] ?? AudioAssets.openFile(named: name) else { return false }
-        oneShotFiles[name] = file
-        guard let player = oneShotPool.first(where: { !$0.isPlaying }) else { return false }
+        guard isRunning, let slot = oneShotPool.firstIndex(where: { !$0.isPlaying }),
+              let file = oneShotFiles.removeValue(forKey: name) ?? AudioAssets.openFile(named: name)
+        else { return false }
+        // Overlapping triggers need independent file cursors. A player remains
+        // in the playing state after its last buffer unless explicitly stopped.
+        let player = oneShotPool[slot]
+        let generation = oneShotGeneration
         player.volume = AudioMapping.linearGain(decibels: gainDb)
-        file.framePosition = 0
-        player.scheduleFile(file, at: nil)
+        player.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.oneShotGeneration == generation else { return }
+                self.oneShotPool[slot].stop()
+            }
+        }
         player.play()
         return true
     }

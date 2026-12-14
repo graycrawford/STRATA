@@ -9,8 +9,8 @@ struct STRATAApp: App {
         StrataTickSystem.registerSystem()
     }
 
-    var body: some Scene {
-        WindowGroup {
+    var body: some SwiftUI.Scene {
+        WindowGroup(id: "launch") {
             LaunchView()
                 .environment(appModel)
         }

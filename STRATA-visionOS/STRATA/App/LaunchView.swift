@@ -7,6 +7,11 @@ struct LaunchView: View {
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
 
+    #if targetEnvironment(simulator)
+    @Environment(\.dismissWindow) private var dismissWindow
+    @State private var didAutoEnter = false
+    #endif
+
     var body: some View {
         @Bindable var appModel = appModel
         VStack(spacing: 28) {
@@ -19,10 +24,16 @@ struct LaunchView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("Poke the cube to begin, and explore. And listen.")
-                .font(.body)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+            Group {
+                #if targetEnvironment(simulator)
+                Text("Simulator demo · Automated hands play the instruments.")
+                #else
+                Text("Poke the cube to begin, and explore. And listen.")
+                #endif
+            }
+            .font(.body)
+            .multilineTextAlignment(.center)
+            .foregroundStyle(.secondary)
 
             Toggle("Show fingertip markers", isOn: $appModel.showHandMarkers)
                 .toggleStyle(.switch)
@@ -50,6 +61,13 @@ struct LaunchView: View {
         }
         .padding(48)
         .frame(minWidth: 520)
+        #if targetEnvironment(simulator)
+        .task {
+            guard !didAutoEnter, ProcessInfo.processInfo.arguments.contains("--enter") else { return }
+            didAutoEnter = true
+            await enter()
+        }
+        #endif
     }
 
     private func enter() async {
@@ -57,6 +75,9 @@ struct LaunchView: View {
         switch await openImmersiveSpace(id: AppModel.immersiveSpaceID) {
         case .opened:
             appModel.immersiveState = .open
+            #if targetEnvironment(simulator)
+            if didAutoEnter { dismissWindow(id: "launch") }
+            #endif
         case .userCancelled, .error:
             appModel.immersiveState = .closed
         @unknown default:

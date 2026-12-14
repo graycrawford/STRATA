@@ -16,7 +16,6 @@ final class ClothInstrument {
     let name: String
     let cloth: ClothEntity
     let target: Target
-    var inputScaling: Float = 15
 
     /// Whether hands entering this sheet count as a "Cloth" trigger for the
     /// hand-held `terroir` stems (Unity `PlayHandSound2`).
@@ -53,13 +52,13 @@ final class ClothInstrument {
         let extent = cloth.simulation.metrics.normalExtent
         switch target {
         case .stemLevel(let id):
-            audio.setStemLevel(id, decibels: AudioMapping.volumeDecibels(extent: extent, inputScaling: inputScaling))
+            audio.setStemLevel(id, decibels: AudioMapping.volumeDecibels(extent: extent))
         case .globalLowpass:
-            audio.setGlobalLowpass(hertz: AudioMapping.lowpassHertz(extent: extent, inputScaling: inputScaling))
+            audio.setGlobalLowpass(hertz: AudioMapping.lowpassHertz(extent: extent, inputScaling: 25, highCap: 20_000))
         case .strataLowpass:
-            audio.setStrataLowpass(hertz: AudioMapping.lowpassHertz(extent: extent, inputScaling: inputScaling))
+            audio.setStrataLowpass(hertz: AudioMapping.lowpassHertz(extent: extent, lowCap: 150))
         case .masterReverb:
-            audio.setMasterReverb(wet: AudioMapping.reverbWet(extent: extent, inputScaling: inputScaling))
+            audio.setMasterReverb(wet: AudioMapping.reverbWet(extent: extent))
         case .none:
             break
         }

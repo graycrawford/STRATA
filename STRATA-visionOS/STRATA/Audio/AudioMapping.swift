@@ -2,7 +2,7 @@ import Foundation
 
 /// The displacement → audio parameter curves from the original Unity scripts,
 /// transcribed verbatim. All take the cloth bounding-box half extent along the
-/// sheet normal (metres) and the script's `inputScaling` (15 in every scene).
+/// sheet normal (metres) and the serialized settings in `10-strata.unity`.
 enum AudioMapping {
     /// `ClothDisplacementSurfacing` / `StrataDisplacement*` / `WallDisplacementSurfacing`:
     /// `80 * (tanh(input * k) - 1)` → decibels in -80...0.
@@ -20,13 +20,13 @@ enum AudioMapping {
     /// `WallDisplacementReverb`: `lowCap * (tanh((input - offset) * k) - 1) + highCap`.
     /// In Unity the result was a reverb level in millibels (-10000...0). Here it is
     /// normalised to a 0...1 wet amount.
-    static func reverbWet(extent: Float, inputScaling: Float = 15, offset: Float = 0) -> Float {
-        let millibels = -10_000 * (tanhf((extent - offset) * inputScaling) - 1) + 0
+    static func reverbWet(extent: Float, inputScaling: Float = 4, offset: Float = 0) -> Float {
+        let millibels = 10_000 * (tanhf((extent - offset) * inputScaling) - 1) + 0
         return max(0, min(1, 1 + millibels / 10_000))
     }
 
-    /// `HeadVelocitySurfacing`: `minimumVolume * (tanh(speed) - 1)` → dB in -30...0.
-    static func headVelocityDecibels(speed: Float, minimumVolume: Float = 30) -> Float {
+    /// `HeadVelocitySurfacing`: `minimumVolume * (tanh(speed) - 1)` → dB in -20...0.
+    static func headVelocityDecibels(speed: Float, minimumVolume: Float = 20) -> Float {
         minimumVolume * (tanhf(speed) - 1)
     }
 

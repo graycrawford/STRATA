@@ -10,7 +10,7 @@ struct HandPose {
     struct Joint {
         var position: SIMD3<Float>
         var radius: Float
-        var name: HandSkeleton.JointName
+        var name: HandSkeleton.JointName?  // nil represents the synthetic palm
     }
 
     var side: Side
@@ -19,7 +19,10 @@ struct HandPose {
     var indexTip: SIMD3<Float>
 
     var fingertips: [SIMD3<Float>] {
-        joints.filter { Self.tipNames.contains($0.name) }.map(\.position)
+        joints.compactMap { joint in
+            guard let name = joint.name, Self.tipNames.contains(name) else { return nil }
+            return joint.position
+        }
     }
 
     static let tipNames: Set<HandSkeleton.JointName> = [
@@ -82,12 +85,12 @@ final class TrackingSession {
             for await update in self.handTracking.anchorUpdates {
                 let anchor = update.anchor
                 let pose = anchor.isTracked ? Self.pose(from: anchor) : nil
-                self.lock.lock()
-                switch anchor.chirality {
-                case .left: self.latestLeft = pose
-                case .right: self.latestRight = pose
+                self.lock.withLock {
+                    switch anchor.chirality {
+                    case .left: self.latestLeft = pose
+                    case .right: self.latestRight = pose
+                    }
                 }
-                self.lock.unlock()
             }
         }
     }
@@ -127,7 +130,7 @@ final class TrackingSession {
         let wrist = originFromAnchor.translation
         let middleKnuckle = (originFromAnchor * skeleton.joint(.middleFingerKnuckle).anchorFromJointTransform).translation
         let palm = (wrist + middleKnuckle) * 0.5
-        joints.append(HandPose.Joint(position: palm, radius: 0.03, name: .wrist))
+        joints.append(HandPose.Joint(position: palm, radius: 0.03, name: nil))
 
         let indexTip = (originFromAnchor * skeleton.joint(.indexFingerTip).anchorFromJointTransform).translation
         return HandPose(side: anchor.chirality == .left ? .left : .right,

@@ -1,3 +1,4 @@
+import SwiftUI
 import ARKit
 import RealityKit
 import UIKit
@@ -27,9 +28,14 @@ final class StrataWorld {
     private var strata: StrataScene?
     private var elapsed: Float = 0
     private var started = false
+    private var ready = false
+    #if targetEnvironment(simulator)
+    private var demoTime: Float = 0
+    private let previewRig = Entity()
+    #endif
     private var handMarkers: [ModelEntity] = []
     private var lastHeadPosition: SIMD3<Float>?
-    private var previousJointPositions: [HandPose.Side: [HandSkeleton.JointName: SIMD3<Float>]] = [:]
+    private var previousJointPositions: [HandPose.Side: [HandSkeleton.JointName?: SIMD3<Float>]] = [:]
     private var headSpeed = Smoothed(0, timeConstant: 0.25)
 
     private static let shrinkPivot = SIMD3<Float>(0, 1.15, -0.5)
@@ -43,7 +49,12 @@ final class StrataWorld {
     // MARK: - Setup
 
     func attach(to content: inout RealityViewContent) {
+        #if targetEnvironment(simulator)
+        content.add(previewRig)
+        previewRig.addChild(contentRoot)
+        #else
         content.add(contentRoot)
+        #endif
         content.add(overlayRoot)
         addSky()
         addLights()
@@ -53,7 +64,8 @@ final class StrataWorld {
     func start() async {
         guard !started else { return }
         started = true
-        let plinks = Self.loadTineSamples()
+        let plinks = await Self.loadTineSamples()
+        guard started else { return }
         do {
             let intro = try IntroScene()
             let strata = try StrataScene(tineSamples: plinks)
@@ -66,25 +78,31 @@ final class StrataWorld {
             return
         }
         audio.start()
+        #if !targetEnvironment(simulator)
         await tracking.start()
+        #endif
+        guard started else { return }
+        print("STRATA: loaded \(plinks.count) tine samples, audio running: \(audio.isRunning)")
         enterIntro()
+        ready = true
     }
 
     func shutdown() {
+        started = false
+        ready = false
         audio.stopAllStems()
         tracking.stop()
         Self.shared = nil
     }
 
-    private static func loadTineSamples() -> [AudioFileResource] {
+    private static func loadTineSamples() async -> [AudioFileResource] {
         let names = ["plink echo 1", "plink echo 1.1", "plink echo 2", "plink echo 3", "plink echo 4",
                      "plink echo 5", "plink echo 6", "plink echo 7", "plink echo 8", "plink echo 9",
                      "plink echo 10", "plink echo 11"]
         var resources: [AudioFileResource] = []
         for name in names {
             guard let url = AudioAssets.url(named: name) else { continue }
-            if let resource = try? AudioFileResource.load(contentsOf: url, inputMode: .spatial,
-                                                          loadingStrategy: .preload, shouldLoop: false) {
+            if let resource = try? await AudioFileResource(contentsOf: url) {
                 resources.append(resource)
             }
         }
@@ -119,7 +137,7 @@ final class StrataWorld {
         guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0, 0.5, 1]) else { return nil }
         ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(height)), end: .zero, options: [])
         guard let image = ctx.makeImage() else { return nil }
-        return try? TextureResource.generate(from: image, options: .init(semantic: .color))
+        return try? TextureResource(image: image, options: .init(semantic: .color))
     }
 
     private func addLights() {
@@ -155,6 +173,9 @@ final class StrataWorld {
     private func enterIntro() {
         guard let intro else { return }
         phase = .intro
+        #if targetEnvironment(simulator)
+        demoTime = 0
+        #endif
         elapsed = 0
         strata?.root.removeFromParent()
         strata?.stop(audio: audio)
@@ -167,11 +188,13 @@ final class StrataWorld {
     private func enterStrata() {
         guard let strata else { return }
         phase = .strata
+        print("STRATA: entered instrument scene")
         elapsed = 0
         intro?.root.removeFromParent()
         audio.stopAllStems()
         setShrink(1)
         strata.root.scale = SIMD3(repeating: 0.05)
+        strata.root.position = Self.shrinkPivot * 0.95
         contentRoot.addChild(strata.root)
         strata.root.move(to: .identity, relativeTo: contentRoot, duration: 1.6, timingFunction: .easeOut)
         strata.start(audio: audio)
@@ -186,9 +209,19 @@ final class StrataWorld {
     // MARK: - Per-frame
 
     func tick(deltaTime: Float) {
-        guard started, let intro, let strata else { return }
+        guard ready, let intro, let strata else { return }
         let dt = min(deltaTime, 1 / 30)
+        #if targetEnvironment(simulator)
+        demoTime += dt
+        // A slow side view exposes the spacing between transparent layers.
+        let angle = 0.60 * sin(max(0, elapsed - 1.6) * 0.36)
+        previewRig.orientation = simd_quatf(angle: angle, axis: SIMD3(0, 1, 0))
+        previewRig.position = SIMD3(0, 1.67, -1.18 + 0.28 * abs(angle))
+            - previewRig.orientation.act(StrataLayout.stackCenter)
+        let snapshot = demoPose(time: demoTime)
+        #else
         let snapshot = tracking.snapshot()
+        #endif
 
         // Hand spheres into the (possibly shrunken) content space.
         let worldFromContent = contentRoot.transformMatrix(relativeTo: nil)
@@ -199,7 +232,7 @@ final class StrataWorld {
         var perHand: [(HandPose.Side, [SphereCollider])] = []
         for hand in snapshot.hands {
             var spheres: [SphereCollider] = []
-            var joints: [HandSkeleton.JointName: SIMD3<Float>] = [:]
+            var joints: [HandSkeleton.JointName?: SIMD3<Float>] = [:]
             let previous = previousJointPositions[hand.side] ?? [:]
             for joint in hand.joints {
                 let now = contentFromWorld.transformPoint(joint.position)
@@ -223,8 +256,11 @@ final class StrataWorld {
             intro.update(deltaTime: dt, colliders: allColliders, hands: perHand, audio: audio)
             if intro.pokeTriggered { enterStrata() }
         case .strata:
-            elapsed += dt
-            strata.update(deltaTime: dt, colliders: allColliders, hands: perHand, audio: audio)
+            elapsed += deltaTime
+            // Wait for the instruments to reach their collision positions.
+            if elapsed >= 1.6 {
+                strata.update(deltaTime: dt, colliders: allColliders, hands: perHand, audio: audio)
+            }
             if elapsed >= StrataLayout.shrinkStart {
                 let t = ((elapsed - StrataLayout.shrinkStart) / (StrataLayout.shrinkEnd - StrataLayout.shrinkStart)).clamped(0, 1)
                 let eased = t * t * (3 - 2 * t)
@@ -235,6 +271,31 @@ final class StrataWorld {
 
         audio.advance(deltaTime: dt)
     }
+
+    #if targetEnvironment(simulator)
+    // Exercise the real collision and audio paths when ARKit hands are unavailable.
+    private func demoPose(time: Float) -> TrackingSnapshot {
+        func hand(_ side: HandPose.Side, _ center: SIMD3<Float>) -> HandPose {
+            let p = previewRig.convert(position: center, to: nil)
+            let joints: [HandPose.Joint] = [
+                .init(position: p, radius: 0.014, name: .indexFingerTip),
+                .init(position: p + SIMD3(0, -0.03, 0.045), radius: 0.038, name: .wrist)
+            ]
+            return HandPose(side: side, joints: joints, palm: joints[1].position, indexTip: p)
+        }
+        if phase == .intro {
+            let approach = max(0, 0.3 - 0.16 * time)
+            return TrackingSnapshot(right: hand(.right, StrataLayout.pokeCubeCenter + SIMD3(0, 0, approach)))
+        }
+        let t = max(0, elapsed - 1.6)
+        let left = StrataLayout.stackCenter + SIMD3(0.092 * sin(t * 2), 0.09 * cos(t * 1.4),
+                                                    0.27 * cos(t * 1.7) - 0.15)
+        let tines = StrataLayout.tineFieldCenter + SIMD3(0.29 * sin(t), 0.075 + 0.045 * cos(t * 2), 0.035)
+        let filter = StrataLayout.lowpassCenter + SIMD3(0.08 * cos(t), 0, 0.14 * sin(t * 3))
+        let right = tines + (filter - tines) * (0.5 - 0.5 * cos(t * 0.9))
+        return TrackingSnapshot(left: hand(.left, left), right: hand(.right, right))
+    }
+    #endif
 
     private func updateHandMarkers(_ snapshot: TrackingSnapshot) {
         let tips = snapshot.hands.flatMap(\.fingertips)
@@ -257,7 +318,7 @@ final class StrataWorld {
         }
         lastHeadPosition = head
         let speed = headSpeed.advance(dt)
-        audio.setBackgroundLevel(decibels: AudioMapping.headVelocityDecibels(speed: speed * 2))
+        audio.setBackgroundLevel(decibels: AudioMapping.headVelocityDecibels(speed: speed))
     }
 }
 
